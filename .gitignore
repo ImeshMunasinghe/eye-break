@@ -1,0 +1,10 @@
+# Built programs and object files (the .exe is published under Releases)
+*.exe
+*.o
+
+# Test pictures made by "tools\pictures.exe all"
+docs/check-*.png
+
+# Editors
+.vs/
+.vscode/
