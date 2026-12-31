@@ -17,7 +17,7 @@
 #define WM_TRAY      (WM_APP + 1)
 #define TIMER_NEXT   1
 
-enum { CMD_BREAK = 1, CMD_EYE, CMD_REMINDERS, CMD_PAUSE, CMD_STARTUP, CMD_EXIT,
+enum { CMD_BREAK = 1, CMD_EYE, CMD_REMINDERS, CMD_PAUSE, CMD_STARTUP, CMD_EXIT, CMD_DESKTOP,
        CMD_SURPRISE = 99, CMD_PET = 100 };
 
 static const WCHAR RUN_KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -30,6 +30,7 @@ static UINT  taskbarCreated;            /* sent when Explorer restarts       */
 static int   chosenPet;                 /* -1 = "Surprise me"                */
 static int   currentPet;
 static BOOL  eyeOn = TRUE;
+static BOOL  petOnDesktop = TRUE;
 
 static Ms    eyeDue;                    /* when the next eye break is        */
 static Ms    holdUntil;                 /* show nothing before this moment   */
@@ -69,6 +70,7 @@ static void load_settings(void)
     int i;
     app_file(file, L"settings.ini");
     eyeOn = GetPrivateProfileIntW(L"EyeBreak", L"eyebreak", 1, file) != 0;
+    petOnDesktop = GetPrivateProfileIntW(L"EyeBreak", L"desktop", 1, file) != 0;
     GetPrivateProfileStringW(L"EyeBreak", L"pet", L"puppy", key, 32, file);
     chosenPet = lstrcmpiW(key, L"surprise") == 0 ? -1 : 0;
     for (i = 0; i < pet_count(); i++)
@@ -81,6 +83,7 @@ static void save_settings(void)
     app_file(file, L"settings.ini");
     WritePrivateProfileStringW(L"EyeBreak", L"pet", chosenPet < 0 ? L"surprise" : pet_key(chosenPet), file);
     WritePrivateProfileStringW(L"EyeBreak", L"eyebreak", eyeOn ? L"1" : L"0", file);
+    WritePrivateProfileStringW(L"EyeBreak", L"desktop", petOnDesktop ? L"1" : L"0", file);
 }
 
 /* "Start with Windows" is one value in the registry: the path of this exe. */
@@ -136,7 +139,10 @@ static void pick_pet(void)
     int before = currentPet;
     if (chosenPet >= 0) currentPet = chosenPet;
     else currentPet = (currentPet + 1 + rand() % (pet_count() - 1)) % pet_count();
-    if (currentPet != before || !tray.hIcon) update_tray(TRUE);
+    if (currentPet != before || !tray.hIcon) {
+        update_tray(TRUE);
+        companion_refresh();
+    }
 }
 
 /* ---- are you busy or away? --------------------------------------------- */
@@ -194,6 +200,18 @@ static void listen_for_return(BOOL start)
 
 /* ---- the plan ---------------------------------------------------------- */
 
+/* Is a break or a reminder being shown right now? Only one at a time. */
+static BOOL showing(void)
+{
+    return overlay_active() || companion_talking();
+}
+
+static void stop_showing(void)
+{
+    overlay_close();
+    companion_quiet();
+}
+
 static void plan_next(void)
 {
     const Reminder *r = reminders_next();
@@ -202,7 +220,7 @@ static void plan_next(void)
 
     KillTimer(g_main, TIMER_NEXT);
     timerDue = 0;
-    if (locked || asleep || overlay_active()) return;   /* an event will wake us */
+    if (locked || asleep || showing()) return;   /* an event will wake us */
 
     if (pauseUntil) {
         next = pauseUntil;
@@ -253,8 +271,12 @@ static void eye_break(void)
 static void show_reminder(const Reminder *r)
 {
     pick_pet();
-    overlay_show(r->seconds ? SHOW_FULL : SHOW_CORNER, currentPet, r->scene, r->text,
-                 r->seconds ? r->seconds : CORNER_SECONDS);
+    if (r->seconds)
+        overlay_show(SHOW_FULL, currentPet, r->scene, r->text, r->seconds);
+    else if (companion_ready())
+        companion_say(r->scene, r->text, r->id);
+    else                                /* no pet on the desktop: a small card */
+        overlay_show(SHOW_CORNER, currentPet, r->scene, r->text, CORNER_SECONDS);
     reminders_shown(r);                 /* works out its next time */
 }
 
@@ -265,7 +287,7 @@ static void on_wake(void)
     Ms now = now_ms();
     BOOL eyeReady, reminderReady;
 
-    if (locked || asleep || overlay_active()) return;
+    if (locked || asleep || showing()) return;
 
     if (pauseUntil && now >= pauseUntil) {
         pauseUntil = 0;
@@ -293,6 +315,18 @@ static void on_wake(void)
     plan_next();
 }
 
+/* What the pet says when you click it. */
+void app_status(WCHAR *text)
+{
+    const Reminder *r = reminders_next();
+    Ms now = now_ms(), due = eyeOn ? eyeDue : r ? r->due : 0;
+    int minutes = due > now ? (int)((due - now + 59999) / 60000) : 1;
+    text[0] = 0;
+    if (pauseUntil) lstrcpyW(text, L"We're on a break. Resume me in the menu!");
+    else if (due && minutes < 60)
+        wsprintfW(text, L"Next %s in %d min", eyeOn ? L"eye break" : L"reminder", minutes);
+}
+
 void app_replan(void)
 {
     plan_next();
@@ -311,7 +345,7 @@ void app_overlay_closed(void)
 
 /* ---- tray menu --------------------------------------------------------- */
 
-static void show_menu(void)
+void app_menu(void)
 {
     HMENU menu = CreatePopupMenu(), pets = CreatePopupMenu();
     POINT pt;
@@ -328,6 +362,7 @@ static void show_menu(void)
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, CMD_REMINDERS, L"My reminders...");
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)pets, L"Choose your pet");
+    AppendMenuW(menu, MF_STRING | (petOnDesktop ? MF_CHECKED : 0), CMD_DESKTOP, L"Show pet on desktop");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, CMD_PAUSE, pauseUntil ? L"Resume" : L"Pause for 1 hour");
     AppendMenuW(menu, MF_STRING | (starts_with_windows() ? MF_CHECKED : 0), CMD_STARTUP, L"Start with Windows");
@@ -345,7 +380,7 @@ static void on_command(int cmd)
 {
     switch (cmd) {
     case CMD_BREAK:
-        overlay_close();
+        stop_showing();
         eye_break();
         plan_next();
         break;
@@ -355,6 +390,11 @@ static void on_command(int cmd)
         save_settings();
         update_tray(FALSE);
         plan_next();
+        break;
+    case CMD_DESKTOP:
+        petOnDesktop = !petOnDesktop;
+        save_settings();
+        companion_set(petOnDesktop);
         break;
     case CMD_REMINDERS:
         reminders_window();             /* returns when the window is closed */
@@ -405,7 +445,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_WTSSESSION_CHANGE:
         if (wp == WTS_SESSION_LOCK) {
             locked = TRUE;
-            overlay_close();
+            stop_showing();
             plan_next();
         } else if (wp == WTS_SESSION_UNLOCK) {
             locked = FALSE;
@@ -417,7 +457,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     case WM_POWERBROADCAST:
         if (wp == PBT_APMSUSPEND) {
             asleep = TRUE;
-            overlay_close();
+            stop_showing();
             plan_next();
         } else if (wp == PBT_APMRESUMEAUTOMATIC) {
             asleep = FALSE;
@@ -433,7 +473,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_TRAY:
-        if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) show_menu();
+        if (lp == WM_RBUTTONUP || lp == WM_LBUTTONUP) app_menu();
         return 0;
 
     case WM_COMMAND:
@@ -442,6 +482,7 @@ static LRESULT CALLBACK main_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_DESTROY:
         overlay_close();
+        companion_set(FALSE);
         KillTimer(h, TIMER_NEXT);
         WTSUnRegisterSessionNotification(h);
         Shell_NotifyIconW(NIM_DELETE, &tray);
@@ -495,6 +536,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR args, int show)
 
     testPending = strstr(args, "/test") != NULL;
     eyeDue = now_ms() + (testPending ? TEST_DELAY : EYE_EVERY);
+    companion_set(petOnDesktop);
     plan_next();
     trim_memory();
 

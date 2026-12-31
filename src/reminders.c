@@ -27,6 +27,7 @@
 static Reminder list[MAX_REMINDERS];
 static int      count;
 static BOOL     fileDamaged;
+static int      lastId;
 
 static const char *DAY[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
 
@@ -79,6 +80,14 @@ BOOL reminders_use_intervals(void)
     for (i = 0; i < count; i++)
         if (list[i].on && list[i].every) return TRUE;
     return FALSE;
+}
+
+/* "In 5 minutes". The reminder may have been deleted meanwhile. */
+void reminders_snooze(int id)
+{
+    int i;
+    for (i = 0; i < count; i++)
+        if (list[i].id == id) list[i].due = now_ms() + SNOOZE_FOR;
 }
 
 void reminders_shown(const Reminder *r)
@@ -274,7 +283,7 @@ static void read_all(char *data, DWORD size)
         if (!inside) { fileDamaged = TRUE; continue; }
         parts |= parse_line(line, &r);
         if (parts == 31) {              /* complete */
-            if (count < MAX_REMINDERS) { plan(&r, 0); list[count++] = r; }
+            if (count < MAX_REMINDERS) { plan(&r, 0); r.id = ++lastId; list[count++] = r; }
             else fileDamaged = TRUE;
             inside = FALSE;
         }
@@ -575,7 +584,7 @@ static void fill_list(HWND dlg, int select)
         LVITEMW it = {0};
         describe_when(&list[i], when);
         if (list[i].seconds) wsprintfW(show, L"Full screen, %d s", list[i].seconds);
-        else lstrcpyW(show, L"Corner");
+        else lstrcpyW(show, L"By your pet");
 
         it.mask = LVIF_TEXT;
         it.iItem = i;
@@ -619,6 +628,7 @@ static void edit(HWND dlg, int index)
     if (index >= 0) {
         r = list[index];
     } else {
+        r.id = ++lastId;
         r.on = -1;                      /* tells the editor this one is new */
         r.scene = 1;
         lstrcpyW(r.text, scene_suggestion(1));

@@ -13,6 +13,7 @@
 #define SCENES_H
 
 #include "pets.h"
+#include "life.h"
 
 #define DISC 112.0f                     /* radius of the round backdrop */
 #define SKY  0xFF48617F               /* soft colours: calm, not flashy */
@@ -869,52 +870,215 @@ static const Scene SCENES[] = {
 };
 #define SCENE_COUNT ((int)(sizeof SCENES / sizeof SCENES[0]))
 
+/* ---- living on the desktop --------------------------------------------- */
+
+/* 0 -> 1 at the start of an act and 1 -> 0 at its end, so acts blend in. */
+static float in_and_out(float t, float length)
+{
+    return ease(0, 0.35f, t) * (1 - ease(length - 0.4f, length, t));
+}
+
+static float mix(float a, float b, float k)
+{
+    return a + (b - a) * k;
+}
+
+static void mix_hands(Pose *o, float k, float lx, float ly, float rx, float ry)
+{
+    set_hands(o, mix(o->handL[0], lx, k), mix(o->handL[1], ly, k),
+                 mix(o->handR[0], rx, k), mix(o->handR[1], ry, k));
+}
+
+static void life_pose(Pose *o, const Life *f)
+{
+    float t = f->t, e = in_and_out(t, ACT_SECONDS[f->act]);
+
+    set_hands(o, -22, 66, 22, 66);
+    o->lookX = f->lookX * f->hover;
+    o->lookY = f->lookY * f->hover;
+    o->tilt = 5 * f->lookX * f->hover - 7 * f->sleep;
+    o->headY = 5 * f->sleep - 1.5f * f->hover;
+    o->blink = min(1, 2 * f->sleep);
+    if (f->sleep > 0.5f) o->eyes = EYES_CLOSED;
+
+    switch (f->act) {
+    case ACT_BLINK:
+        o->blink = max(o->blink, sinf(TAU / 2 * min(1, t / ACT_SECONDS[ACT_BLINK])));
+        break;
+    case ACT_YAWN:
+        o->talk = e;
+        o->blink = ease(0.2f, 0.7f, e);
+        o->headY -= 3 * e;
+        o->tilt += 5 * e;
+        mix_hands(o, e, -22, 66, 26, 38);
+        break;
+    case ACT_GREET:
+        mix_hands(o, e, -22, 66, 70 + 7 * sinf(t * TAU / 0.9f), 0);
+        o->talk = 0.8f * e;
+        break;
+    case ACT_LOVE:
+        o->happy = e;
+        o->headY -= 2 * e;
+        o->tilt += 6 * e * sinf(t * TAU / 2.4f);
+        mix_hands(o, e, -9, 52, 9, 52);
+        break;
+    case ACT_GIGGLE:
+        o->happy = e;
+        o->talk = 0.7f * e;
+        o->tilt += 7 * e * sinf(t * TAU / 0.7f);
+        o->stretch = 1 + 0.025f * e * sinf(t * TAU / 0.35f);
+        mix_hands(o, e, -30, 60, 30, 60);
+        break;
+    case ACT_CHEER:
+        o->happy = e;
+        o->talk = e;
+        o->stretch = 1 + 0.07f * e;
+        o->headY -= 5 * e;
+        o->armsBehind = TRUE;
+        mix_hands(o, e, -70, -10, 70, -10);
+        break;
+    case ACT_HELD:
+        e = ease(0, 0.25f, t);
+        o->tilt = 5 * sinf(t * TAU / 1.6f) * e;
+        o->talk = 0.45f * e;
+        o->lookX = 0;
+        o->lookY = -0.7f * e;
+        o->step = sinf(t * TAU / 1.2f) * e;
+        o->armsBehind = TRUE;
+        mix_hands(o, e, -62, 4, 62, 4);
+        break;
+    }
+}
+
+static void heart(G *g, Color c, float x, float y, float r)
+{
+    float p[] = { x,y + r*1.15f, x - r*1.05f,y - r*0.05f, x - r*0.95f,y - r*0.7f, x - r*0.45f,y - r*0.85f,
+                  x,y - r*0.4f, x + r*0.45f,y - r*0.85f, x + r*0.95f,y - r*0.7f, x + r*1.05f,y - r*0.05f };
+    g_blob(g, c, 0, 0, p, 8);
+}
+
+/* Hearts, stars and z's around the pet. */
+static void life_extras(G *g, const Life *f)
+{
+    float t = f->t, e = in_and_out(t, ACT_SECONDS[f->act]);
+    int i, side;
+
+    if (f->act == ACT_LOVE)
+        for (i = 0; i < 4; i++) {
+            float k = (t - i * 0.3f) / 1.4f;
+            if (k <= 0 || k >= 1) continue;
+            heart(g, fade(0xFFE88A98, sinf(k * TAU / 2)), (i & 1 ? 70 : -70) + 6 * sinf(k * 6 + i),
+                  (i < 2 ? 0 : -30) - 48 * k, 9 + 2.f * (i % 3));
+        }
+    if (f->act == ACT_CHEER)
+        for (side = -1; side <= 1; side += 2) {
+            star(g, fade(0xFFE9B949, e), side * 90.f, -44 - 4 * e, 9);
+            star(g, fade(0xFFE9B949, e * 0.9f), side * 76.f, -72 - 6 * e, 6);
+        }
+    if (f->sleep > 0) {
+        letter_z(g, fade(0xFF8FA3C8, f->sleep), 62, -44, 5);
+        letter_z(g, fade(0xFF8FA3C8, f->sleep), 78, -68, 7);
+    }
+}
+
+/* Moves pose a towards pose b; k = 0 gives a, k = 1 gives b. */
+static void mix_pose(Pose *a, const Pose *b, float k)
+{
+    a->headX = mix(a->headX, b->headX, k);
+    a->headY = mix(a->headY, b->headY, k);
+    a->tilt = mix(a->tilt, b->tilt, k);
+    a->lookX = mix(a->lookX, b->lookX, k);
+    a->lookY = mix(a->lookY, b->lookY, k);
+    a->happy = mix(a->happy, b->happy, k);
+    a->blink = mix(a->blink, b->blink, k);
+    a->talk = mix(a->talk, b->talk, k);
+    a->stretch = mix(a->stretch, b->stretch, k);
+    a->step = mix(a->step, b->step, k);
+    mix_hands(a, k, b->handL[0], b->handL[1], b->handR[0], b->handR[1]);
+    if (k > 0.5f) {
+        a->eyes = b->eyes;
+        a->mouth = b->mouth;
+        a->wear = b->wear;
+        a->armsBehind = b->armsBehind;
+    }
+}
+
+/* ---- putting it together ----------------------------------------------- */
+
 /*
- * Draw one pet in one scene. (cx, cy) is the middle of the round backdrop,
- * radius its size in pixels, t the time in seconds.
+ * Draws a pet. (cx, cy) is the middle, radius the size of the round backdrop
+ * in pixels, t the time in seconds.
+ *
+ *   show = 1   the scene with its backdrop (break screen, reminders)
+ *   show = 0   only the pet, living on the desktop
+ *   between    the backdrop opens like a curtain around the pet
  */
-static void draw_scene(G *g, const Pet *p, const Scene *s, float t,
-                       float cx, float cy, float radius)
+static void draw_all(G *g, const Pet *p, const Scene *s, float t, const Life *life,
+                     float show, float cx, float cy, float radius)
 {
     Pose o = {0};
-    UINT all = g_push(g), head;
+    UINT all = g_push(g), part;
+    float r = DISC * show;
 
+    if (!s) show = r = 0;
     o.stretch = 1;
-    s->pose(&o, t);
-    {   /* a soft blink, a quarter of a second, every 4 seconds */
+    if (life) life_pose(&o, life);
+    if (s) {
+        Pose q = {0};
         float b = fmodf(t + 1.5f, 4) / 0.26f;
-        if (b < 1) o.blink = sinf(b * TAU / 2);
+        q.stretch = 1;
+        s->pose(&q, t);
+        if (q.eyes == EYES_OPEN && b < 1)
+            q.blink = sinf(b * TAU / 2);    /* a soft blink every 4 seconds */
+        if (life) mix_pose(&o, &q, show); else o = q;
     }
 
     g_move(g, cx, cy);
     g_scale(g, radius / DISC, radius / DISC);
 
-    /* backdrop: evening sky and a grassy hill, cut to a circle */
-    head = g_push(g);
-    g_clip_ellipse(g, 0, 0, DISC, DISC);
-    g_ellipse(g, SKY, 0, 0, DISC, DISC);
-    if (s->back == look_back) s->back(g, t);
-    g_ellipse(g, 0xFF4F7F6B, 0, 152, 190, 90);
-    g_ellipse(g, 0x40203040, 0, 99, 50, 7);                 /* shadow */
-    if (s->back && s->back != look_back) s->back(g, t);
-    g_pop(g, head);
+    if (r > 1) {                            /* evening sky and a grassy hill */
+        g_ellipse(g, SKY, 0, 0, r, r);
+        part = g_push(g);
+        g_clip_ellipse(g, 0, 0, r - 0.5f, r - 0.5f);
+        if (s->back == look_back) s->back(g, t);
+        g_ellipse(g, 0xFF4F7F6B, 0, 152, 190, 90);
+        if (s->back && s->back != look_back) s->back(g, t);
+        g_pop(g, part);
+    }
+    if (!life || life->act != ACT_HELD)                     /* shadow */
+        g_ellipse(g, 0x40203040, 0, 99, 46, 6);
 
     draw_body(g, p, &o, t);
     if (o.armsBehind) draw_arms(g, p, &o);
 
-    head = g_push(g);
+    part = g_push(g);
     g_move(g, o.headX, o.headY - 4);
     g_rotate(g, o.tilt);
     draw_head(g, p, &o, t);
-    g_pop(g, head);
+    g_pop(g, part);
 
-    if (s->middle) s->middle(g, t);
-    if (!o.armsBehind) draw_arms(g, p, &o);
-    if (s->front) {
-        g_clip_ellipse(g, 0, 0, DISC, DISC);
-        s->front(g, t);
+    if (r > 1 && s->middle) {
+        part = g_push(g);
+        if (show < 1) g_clip_ellipse(g, 0, 0, r, r);
+        s->middle(g, t);
+        g_pop(g, part);
     }
+    if (!o.armsBehind) draw_arms(g, p, &o);
+    if (r > 1 && s->front) {
+        part = g_push(g);
+        g_clip_ellipse(g, 0, 0, r - 0.5f, r - 0.5f);
+        s->front(g, t);
+        g_pop(g, part);
+    }
+    if (life && show < 0.5f) life_extras(g, life);
     g_pop(g, all);
+}
+
+/* A pet in a scene, as on the break screen. */
+static void draw_scene(G *g, const Pet *p, const Scene *s, float t,
+                       float cx, float cy, float radius)
+{
+    draw_all(g, p, s, t, NULL, 1, cx, cy, radius);
 }
 
 /* Just the head, filling a square of the given size: the tray icon. */

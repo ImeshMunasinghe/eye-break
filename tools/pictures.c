@@ -38,10 +38,42 @@ static void scenes_sheet(const WCHAR *file, int pet, int cols, int cell)
         draw_scene(s.g, &PETS[pet < 0 ? (i + i / cols) % PET_COUNT : pet], sc, sc->previewTime,
                    x + .5f * cell, y + .5f * cell, cell * .46f);
         DrawTextW(s.dc, sc->name, -1, &rc, DT_CENTER | DT_TOP | DT_SINGLELINE);
-        GdiFlush();
+        surface_solid(&s, rc);
     }
     SelectObject(s.dc, old);
     DeleteObject(font);
+    surface_save_png(&s, file);
+    surface_close(&s);
+}
+
+/* What the pet on the desktop does when you play with it. */
+static void life_sheet(const WCHAR *file, int cell)
+{
+    static const struct { const WCHAR *name; Life life; } L[] = {
+        { L"Sitting",        { ACT_NONE, 0, 0, 0, 0, 0 } },
+        { L"Hover: hello!",  { ACT_GREET, 0.8f, 0.5f, -0.3f, 1, 0 } },
+        { L"Eyes follow you",{ ACT_NONE, 0, -1, -0.8f, 1, 0 } },
+        { L"Click: love",    { ACT_LOVE, 1.1f, 0, 0, 1, 0 } },
+        { L"Click: giggle",  { ACT_GIGGLE, 0.75f, 0, 0, 1, 0 } },
+        { L"Click: hooray",  { ACT_CHEER, 1.0f, 0, 0, 1, 0 } },
+        { L"Carried",        { ACT_HELD, 0.4f, 0, 0, 1, 0 } },
+        { L"Yawning",        { ACT_YAWN, 1.3f, 0, 0, 0, 0 } },
+        { L"Asleep",         { ACT_NONE, 0, 0, 0, 0, 1 } },
+    };
+    Surface s;
+    int i, y, n = ARRAYSIZE(L), label = 24;
+    if (!surface_open(&s, n * cell, PET_COUNT * (cell + label))) return;
+    SetBkMode(s.dc, TRANSPARENT);
+    SetTextColor(s.dc, RGB(40, 48, 66));
+    SelectObject(s.dc, GetStockObject(DEFAULT_GUI_FONT));
+    g_box(s.g, 0xFFDDE5EC, 0, 0, (float)s.w, (float)s.h, 1);
+    for (y = 0; y < PET_COUNT; y++)
+        for (i = 0; i < n; i++) {
+            RECT rc = { i * cell, y * (cell + label) + cell, (i + 1) * cell, (y + 1) * (cell + label) };
+            draw_all(s.g, &PETS[y], NULL, 0, &L[i].life, 0, (i + .5f) * cell, y * (cell + label) + .5f * cell, cell * .48f);
+            DrawTextW(s.dc, L[i].name, -1, &rc, DT_CENTER | DT_TOP | DT_SINGLELINE);
+            surface_solid(&s, rc);
+        }
     surface_save_png(&s, file);
     surface_close(&s);
 }
@@ -115,6 +147,7 @@ int main(int argc, char **argv)
     if (!gfx_start()) return 1;
     pets_sheet(L"docs\\pets.png");
     scenes_sheet(L"docs\\scenes.png", -1, 6, 220);
+    life_sheet(L"docs\\desktop-pet.png", 150);
     if (argc > 1) {                         /* every pet in every scene, to check them */
         int i;
         for (i = 0; i < PET_COUNT; i++) {

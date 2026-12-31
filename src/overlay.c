@@ -9,7 +9,8 @@
  * Between breaks nothing in this file is running or using memory.
  */
 #include "eyebreak.h"
-#include "scenes.h"
+#include "gfx.h"
+#include <math.h>
 #include <mmsystem.h>
 #include <dwmapi.h>
 
@@ -21,6 +22,7 @@
 #define TIMER_FADE  2
 #define HOTKEY_ESC  1
 
+#define TAU       6.2831853f
 #define BACK      0x141B2B              /* calm dark blue, as 0xRRGGBB    */
 #define CARD      0x1E283B
 #define ARGB(rgb) (0xFF000000u | (rgb))
@@ -175,14 +177,12 @@ static void draw_frame(View *v, float t)
 {
     HDC dc = v->canvas.dc;
     G *g = v->canvas.g;
-    const Pet *p = &PETS[thePet];
-    const Scene *sc = &SCENES[theScene];
     float s = v->scale;
 
     if (mode == SHOW_CORNER) {
         RECT r = scaled(v, 0, 0, 126, 124);
         fill(dc, &r, CARD);
-        draw_scene(g, p, sc, t, 64 * s, 62 * s, 52 * s);
+        art_scene(g, thePet, theScene, t, 64 * s, 62 * s, 52 * s);
     } else {
         RECT r = scaled(v, 112, 0, 568, 456);
         float left = theSeconds - t;
@@ -193,7 +193,7 @@ static void draw_frame(View *v, float t)
         if (left > 0)
             g_arc(g, 0xFF86B8AE, 9 * s, 340 * s, 230 * s, 214 * s, 214 * s,
                   -90, 360 * left / theSeconds);
-        draw_scene(g, p, sc, t, 340 * s, 230 * s, 197 * s);
+        art_scene(g, thePet, theScene, t, 340 * s, 230 * s, 197 * s);
 
         if (count < 0) count = 0;
         if (count != v->lastCount) {
@@ -433,89 +433,4 @@ void overlay_close(void)
     }
     gfx_stop();
     app_overlay_closed();
-}
-
-/* ---- small helpers so other files need not include pets.h -------------- */
-
-int          pet_count(void)             { return PET_COUNT; }
-const WCHAR *pet_name(int i)             { return PETS[i].name; }
-const WCHAR *pet_key(int i)              { return PETS[i].key; }
-int          scene_count(void)           { return SCENE_COUNT; }
-const WCHAR *scene_name(int i)           { return SCENES[i].name; }
-const WCHAR *scene_key(int i)            { return SCENES[i].key; }
-const WCHAR *scene_suggestion(int i)     { return SCENES[i].suggestion; }
-
-int scene_find(const WCHAR *key)
-{
-    int i;
-    for (i = 0; i < SCENE_COUNT; i++)
-        if (lstrcmpiW(key, SCENES[i].key) == 0) return i;
-    return -1;
-}
-
-/*
- * Finds the scene that fits a message best. Each scene has a list of words;
- * the longest word found at the start of a word in the message wins, so
- * "water the plants" means plants, not a drink. No match: "Any task".
- */
-int scene_for_text(const WCHAR *text)
-{
-    int i, best = SCENE_COUNT - 1, bestLen = 0;
-    for (i = 1; i < SCENE_COUNT; i++) {
-        const WCHAR *w = SCENES[i].words;
-        while (w && *w) {
-            const WCHAR *end = wcschr(w, L',');
-            int len = end ? (int)(end - w) : lstrlenW(w), at;
-            if (len > bestLen) {
-                for (at = 0; text[at]; at++) {
-                    if (at && IsCharAlphaNumericW(text[at - 1])) continue;
-                    if (CompareStringOrdinal(text + at, min(len, lstrlenW(text + at)), w, len, TRUE) == CSTR_EQUAL) {
-                        best = i;
-                        bestLen = len;
-                        break;
-                    }
-                }
-            }
-            w += len + (end ? 1 : 0);
-        }
-    }
-    return best;
-}
-
-HICON pet_icon(int pet, int size)
-{
-    Surface s;
-    HICON icon = NULL;
-    if (!gfx_start()) return NULL;
-    if (surface_open(&s, size, size)) {
-        draw_icon(s.g, &PETS[pet], (float)size);
-        icon = surface_to_icon(&s);
-        surface_close(&s);
-    }
-    gfx_stop();
-    return icon;
-}
-
-/* A still picture for the add/edit window. The caller deletes the bitmap. */
-HBITMAP scene_picture(int pet, int scene, int w, int h, COLORREF back)
-{
-    Surface s;
-    HBITMAP bmp = NULL;
-    if (!gfx_start()) return NULL;
-    if (surface_open(&s, w, h)) {
-        RECT rc = { 0, 0, w, h };
-        HBRUSH b = CreateSolidBrush(back);
-        FillRect(s.dc, &rc, b);
-        DeleteObject(b);
-        GdiFlush();
-        draw_scene(s.g, &PETS[pet], &SCENES[scene], SCENES[scene].previewTime,
-                   w / 2.0f, h / 2.0f, min(w, h) / 2.0f - 1);
-        bmp = s.bmp;                            /* keep the picture... */
-        SelectObject(s.dc, s.oldBmp);
-        s.oldBmp = NULL;
-        s.bmp = NULL;                           /* ...free the rest    */
-        surface_close(&s);
-    }
-    gfx_stop();
-    return bmp;
 }

@@ -53,7 +53,7 @@ BEGIN
     AUTOCHECKBOX "Sun", 220, 302, 95, 29, 12
 
     LTEXT "Show as", -1, 136, 116, 100, 9
-    AUTORADIOBUTTON "Small pet in the &corner, for 8 seconds", IDC_CORNER, 136, 127, 190, 12, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Speech &bubble from your desktop pet", IDC_CORNER, 136, 127, 190, 12, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "&Full screen, for", IDC_FULL, 136, 142, 62, 12
     EDITTEXT IDC_SECONDS, 200, 141, 28, 14, ES_NUMBER | ES_RIGHT
     LTEXT "seconds", -1, 233, 144, 60, 9, NOT WS_GROUP

@@ -16,7 +16,7 @@ if /i "%~1"=="pictures" goto pictures
 windres src/app.rc -I src -o app.o || exit /b 1
 gcc -std=gnu11 -Wall -Wextra -Os -s -static-libgcc -mwindows -DUNICODE -D_UNICODE ^
     -ffunction-sections -fdata-sections -Wl,--gc-sections ^
-    -o EyeBreak.exe src\eyebreak.c src\overlay.c src\reminders.c src\gfx.c app.o ^
+    -o EyeBreak.exe src\eyebreak.c src\overlay.c src\companion.c src\art.c src\reminders.c src\gfx.c app.o ^
     -lgdi32 -ldwmapi -lwtsapi32 -ladvapi32 || exit /b 1
 del app.o
 echo Done: EyeBreak.exe
