@@ -106,8 +106,10 @@ BOOL surface_open(Surface *s, int w, int h)
     if (!s->dc || !s->bmp) { surface_close(s); return FALSE; }
     s->oldBmp = SelectObject(s->dc, s->bmp);
 
-    /* GDI+ draws straight into the same pixels. 0x26200A = 32-bit ARGB. */
-    if (GdipCreateBitmapFromScan0(w, h, w * 4, 0x26200A, bits, &s->gpBitmap) != 0 ||
+    /* GDI+ draws straight into the same pixels. 0xE200B = 32-bit colour with
+     * alpha already multiplied in, the format Windows wants for see-through
+     * windows. It also gives smooth edges on top of a plain GDI background. */
+    if (GdipCreateBitmapFromScan0(w, h, w * 4, 0xE200B, bits, &s->gpBitmap) != 0 ||
         GdipGetImageGraphicsContext(s->gpBitmap, &s->g) != 0) {
         surface_close(s);
         return FALSE;
@@ -115,6 +117,26 @@ BOOL surface_open(Surface *s, int w, int h)
     GdipSetSmoothingMode(s->g, 4);          /* smooth edges */
     GdipSetPixelOffsetMode(s->g, 4);
     return TRUE;
+}
+
+/* GDI text knows nothing about alpha and leaves holes. This makes an area solid. */
+void surface_solid(Surface *s, RECT rc)
+{
+    DIBSECTION d;
+    int x, y;
+    GdiFlush();
+    if (!GetObjectW(s->bmp, sizeof d, &d)) return;
+    for (y = max(rc.top, 0); y < min(rc.bottom, s->h); y++) {
+        DWORD *row = (DWORD *)d.dsBm.bmBits + y * s->w;
+        for (x = max(rc.left, 0); x < min(rc.right, s->w); x++) row[x] |= 0xFF000000;
+    }
+}
+
+void surface_clear(Surface *s)
+{
+    DIBSECTION d;
+    GdiFlush();
+    if (GetObjectW(s->bmp, sizeof d, &d)) ZeroMemory(d.dsBm.bmBits, (SIZE_T)s->w * s->h * 4);
 }
 
 void surface_close(Surface *s)

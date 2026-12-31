@@ -31,6 +31,8 @@ void gfx_stop(void);
 
 BOOL  surface_open(Surface *s, int w, int h);
 void  surface_close(Surface *s);
+void  surface_clear(Surface *s);                /* everything see-through   */
+void  surface_solid(Surface *s, RECT rc);       /* after GDI text: no holes */
 HICON surface_to_icon(Surface *s);
 BOOL  surface_save_png(Surface *s, const WCHAR *file);  /* used by tools/ only */
 
